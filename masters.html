@@ -1365,8 +1365,10 @@
     var dr = 0, cr = 0, supAdv = 0;
     db.parties.forEach(function (p) {
       var v = buildAccount(p).balance;
-      // Bank/Expense head ka balance cash-position ya kharcha hai, receivable nahi
-      if (p.kind === 'bank' || p.kind === 'expense') return;
+      // Sirf len-den wali parties (Customer, Supplier, Customer & Supplier).
+      // Bank, Expense, Capital/Home Account ya koi aur category ka balance
+      // cash-position, kharcha ya malik ka paisa hai — receivable/payable nahi.
+      if (p.kind !== 'customer' && p.kind !== 'supplier' && p.kind !== 'both') return;
       if (v > 0) {
         if (p.kind === 'supplier') supAdv += v; else dr += v;
       } else {
