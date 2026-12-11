@@ -761,6 +761,81 @@
            money(Math.abs(v)) + '</b> ' + (dr ? 'to collect from them' : 'payable to them') + '.</span>';
   }
 
+  /* ---------- Daily Ledger se aayi payments (invoice-wise allocation) ----------
+     Ledger line apni raqam kisi khaas invoice par laga sakti hai:
+     row[9] = credit side (party se aaya paisa), row[10] = debit side (supplier ko diya).
+     Har ek [{k:'sale'|'pur'|'svc', id, no, a}] hota hai. Ye SIRF invoice ka
+     status/due dikhane ke liye hai — party balance pehle hi poori ledger line
+     gin leta hai, is liye partyBalance mein ye dobara NAHI judta. */
+  var ledgerRcv = {};   // 'sale:<id>' -> { amt, dates[] }
+  function rcvAdd(map, kind, id, amt, date) {
+    if (!kind || !id || !amt) return;
+    var key = kind + ':' + id;
+    var x = map[key] || (map[key] = { amt:0, dates:[] });
+    x.amt = round2(x.amt + amt);
+    if (date && x.dates.indexOf(date) === -1) x.dates.push(date);
+  }
+  function rcvFromView(list) {
+    var m = {};
+    (list || []).forEach(function (r) { rcvAdd(m, r.doc_kind, r.doc_id, num(r.amount), r.sheet_date); });
+    return m;
+  }
+  function rcvAllocs(v) {
+    if (typeof v === 'string' && v.charAt(0) === '[') { try { v = JSON.parse(v); } catch (e) { v = null; } }
+    return Array.isArray(v) ? v : [];
+  }
+  // view na ho (ya error de) to wohi hisaab load hui sheets se — yahan sirf deleted_at null wali hain
+  function rcvFromSheets(shs) {
+    var m = {};
+    (shs || []).forEach(function (sh) {
+      (sh.rows || []).forEach(function (row) {
+        if (!row) return;
+        rcvAllocs(row[9]).concat(rcvAllocs(row[10])).forEach(function (al) {
+          if (al && (al.k === 'sale' || al.k === 'pur' || al.k === 'svc')) rcvAdd(m, al.k, al.id, num(al.a), sh.sheet_date);
+        });
+      });
+    });
+    return m;
+  }
+  function rcvOf(kind, id) {
+    var x = id ? ledgerRcv[kind + ':' + id] : null;
+    return x ? x.amt : 0;
+  }
+  // is sale ke against active sales returns ka jor
+  function retOf(saleId) {
+    if (!saleId) return 0;
+    return round2(returns.reduce(function (s, rr) {
+      return s + (rr.sale_id === saleId && !rr.deleted_at ? num(rr.grand_total) : 0);
+    }, 0));
+  }
+  /* totals() ke upar asal wusooli: legacy paid + ledger + (sale par) returns.
+     Ledger poore rupay mein chalta hai, is liye ledger/return shamil ho to
+     1 rupay se kam baqi = PAID. Due kabhi minus nahi dikhta. */
+  function settle(t, ledger, ret) {
+    t.ledger = round2(ledger || 0); t.ret = round2(ret || 0);
+    t.recv = round2(t.paid + t.ledger + t.ret);
+    var due = round2(t.grand - t.recv);
+    if (due < 0 || ((t.ledger || t.ret) && due < 1)) due = 0;
+    t.due = due;
+    return t;
+  }
+  function billTotals(b) {
+    var t = totals(b);
+    if (b.doc) return t;
+    return settle(t, rcvOf(b.vtype === 'purchase' ? 'pur' : 'sale', b.id),
+                  b.vtype === 'sale' ? retOf(b.id) : 0);
+  }
+  function dueTag(t) {
+    if (t.due <= 0) return 'PAID';
+    return (t.recv > 0 ? 'PART PAID · ' : '') + money(t.due) + ' DUE';
+  }
+  function recvLines(t) {
+    return (t.ledger ? '<div class="sline"><span class="k">Received (Ledger)</span><span class="v">− ' + money(t.ledger) + '</span></div>' : '') +
+           (t.ret ? '<div class="sline"><span class="k">Sales returns</span><span class="v">− ' + money(t.ret) + '</span></div>' : '');
+  }
+  var PAY_HINT = 'Payment Daily Ledger se darj karein — wahan party ki invoice chun kar raqam likhein; status yahan khud badlega.';
+  var paidBoxFor = null;   // sirf purane record (paid > 0) par "Paid now" box dikhe — taake purana data theek ho sake
+
   /* ---------- list ---------- */
   function render() {
     if (vtype === 'quotation' || vtype === 'po') { renderDocs(); return; }
@@ -801,7 +876,7 @@
     list.forEach(function (b) {
       if (b.vdate !== day) { day = b.vdate; html += '<div class="datehead">' + esc(human(day)) + '</div>'; }
       var p = partyById(b.party_id);
-      var t = totals(normalise(b));
+      var t = billTotals(normalise(b));
       var cnt = (b.lines || []).length;
       html += '<div class="brow" data-id="' + b.id + '" tabindex="0" role="button">' +
         docIcon(b.vtype) +
@@ -811,7 +886,7 @@
           (b.tax_on ? ' · with tax' : '') +
           (b.narration ? ' · ' + esc(b.narration.slice(0, 34)) : '') + '</div></div>' +
         '<div class="amt ' + (t.due > 0 ? 'due' : 'clr') + '">' + money(t.grand) +
-        '<span class="tag">' + (t.due > 0 ? money(t.due) + ' DUE' : 'PAID') + '</span></div></div>';
+        '<span class="tag">' + dueTag(t) + '</span></div></div>';
     });
     /* Aur bhi bill hain to unhein mangwane ka rasta \u2014 warna user ko
        lagta hai ke bas itne hi hain. Search chal raha ho to nahi, kyunki
@@ -1017,8 +1092,10 @@
   function closeBill() { $('ed').classList.remove('on'); bill = null; dirty = false; }
 
   function drawEditor() {
-    var b = bill, t = totals(b);
+    var b = bill, t = billTotals(b);
     var isDoc = !!b.doc;
+    var showPaid = !isDoc && (num(b.paid) > 0 || paidBoxFor === b);
+    if (showPaid) paidBoxFor = b;
     var other = b.vtype === 'purchase' ? 'supplier' : 'customer';
     var p = partyById(b.party_id);
     var h = '';
@@ -1082,10 +1159,12 @@
         '<div class="f2">' +
           '<div class="f num"><label>Discount</label><input id="bDisc" type="text" inputmode="decimal" value="' +
             (num(b.discount) ? fmt(b.discount) : '') + '" placeholder="0"></div>' +
-          '<div class="f num"><label>Paid now</label><input id="bPaid" type="text" inputmode="decimal" value="' +
-            (num(b.paid) ? fmt(b.paid) : '') + '" placeholder="0"></div>' +
+          (showPaid
+            ? '<div class="f num"><label>Paid now</label><input id="bPaid" type="text" inputmode="decimal" value="' +
+              (num(b.paid) ? fmt(b.paid) : '') + '" placeholder="0"></div>'
+            : '<div class="f"></div>') +
         '</div>' +
-        '<div class="f"><div class="hint">Leave “Paid now” empty for a credit bill — the whole amount stays on their account.</div></div>' +
+        '<div class="f"><div class="hint">' + PAY_HINT + '</div></div>' +
         '<div class="f"><label>Note</label><textarea id="bNote" placeholder="Vehicle no, order ref, anything worth remembering">' + esc(b.narration) + '</textarea></div>' +
         '</div>';
     } else {
@@ -1103,6 +1182,7 @@
       extraLines(b) +
       '<div class="sline big"><span class="k">' + (isDoc ? 'Total' : 'Bill total') + '</span><span class="v">' + money(t.grand) + '</span></div>' +
       (!isDoc && t.paid ? '<div class="sline"><span class="k">Paid now</span><span class="v">− ' + money(t.paid) + '</span></div>' : '') +
+      (!isDoc ? recvLines(t) : '') +
       (!isDoc ? '<div class="sline ' + (t.due > 0 ? 'due' : 'done') + '"><span class="k">' +
         (t.due > 0 ? (other === 'supplier' ? 'We still owe' : 'They still owe') : 'Settled') +
         '</span><span class="v">' + money(t.due) + '</span></div>' : '') +
@@ -1413,7 +1493,7 @@
   }
   function lineByKey(k) { return (bill.lines || []).filter(function (l) { return l.key === k; })[0]; }
   function refreshSum() {
-    var t = totals(bill);
+    var t = billTotals(bill);
     var s = $('sSub'); if (s) s.textContent = money(t.sub);
     var sums = $('edBody').querySelector('.sum');
     if (sums) {
@@ -1432,6 +1512,7 @@
           extraLines(b) +
           '<div class="sline big"><span class="k">Bill total</span><span class="v">' + money(t.grand) + '</span></div>' +
           (t.paid ? '<div class="sline"><span class="k">Paid now</span><span class="v">− ' + money(t.paid) + '</span></div>' : '') +
+          recvLines(t) +
           '<div class="sline ' + (t.due > 0 ? 'due' : 'done') + '"><span class="k">' +
             (t.due > 0 ? (other === 'supplier' ? 'We still owe' : 'They still owe') : 'Settled') +
             '</span><span class="v">' + money(t.due) + '</span></div>';
@@ -2417,8 +2498,9 @@
   function svcStatus(inv) {
     if (inv.status === 'cancelled') return { k:'cancelled', label:'CANCELLED' };
     if (inv.status === 'draft')     return { k:'draft',     label:'DRAFT' };
-    var g = num(inv.grand_total), p = num(inv.paid);
-    if (p >= g && g > 0)  return { k:'paid',    label:'PAID' };
+    // legacy "Received now" + Daily Ledger se is invoice par lagi raqam
+    var g = num(inv.grand_total), led = inv.isQuote ? 0 : rcvOf('svc', inv.id), p = round2(num(inv.paid) + led);
+    if (g > 0 && (p >= g || (led && g - p < 1))) return { k:'paid', label:'PAID' };
     var due = svcDueDate(inv);
     var late = due && due < today();
     if (p > 0)  return { k:late ? 'overdue' : 'partial',
@@ -2436,8 +2518,8 @@
       ? lines.reduce(function (t, l) { return t + round2(svcLineAmount(l) * num(l.tax_pct) / 100); }, 0)
       : 0;
     var grand = round2(sub - num(inv.discount) + tax);
-    return { sub:round2(sub), tax:round2(tax), grand:grand,
-             due:round2(grand - num(inv.paid)) };
+    var t = { sub:round2(sub), tax:round2(tax), grand:grand, paid:round2(num(inv.paid)) };
+    return settle(t, inv.isQuote ? 0 : rcvOf('svc', inv.id), 0);
   }
 
   function renderServiceInvoices() {
@@ -3017,6 +3099,9 @@
     var due = svcDueDate(b);
 
     var isQuote = !!b.isQuote;
+    // naye invoice par "Received now" nahi — sirf purane (paid > 0) par, taake theek ho sake
+    var showPaid = !isQuote && (num(b.paid) > 0 || paidBoxFor === b);
+    if (showPaid) paidBoxFor = b;
     var h = '<div class="card"><div class="ttl">' +
       (isQuote ? 'Service Quotation' : 'Service Invoice') + '</div>' +
       '<div class="f2">' +
@@ -3113,11 +3198,12 @@
           '" placeholder="0"></div>' +
         /* Quotation par paisa aata hi nahi — is liye ye khana hi nahi
            dikhate. Dikhana aur phir nazarandaz karna gumrah karta hai. */
-        (isQuote ? '<div class="f"></div>'
+        (isQuote || !showPaid ? '<div class="f"></div>'
           : '<div class="f num"><label>Received now</label><input id="svPaid" type="text" ' +
             'inputmode="decimal" value="' + (num(b.paid) ? fmt(b.paid) : '') +
             '" placeholder="0"></div>') +
       '</div>' +
+      (isQuote ? '' : '<div class="hint" style="margin-bottom:6px">' + PAY_HINT + '</div>') +
       '<div class="sum" id="svSum">' + svcSumHtml(t) + '</div></div>';
 
     h += '<div class="card"><div class="ttl">Notes</div>' +
@@ -3144,6 +3230,9 @@
              money(t.tax) + '</span></div>' : '') +
            '<div class="sline big"><span class="k">Total</span><span class="v">' +
              money(t.grand) + '</span></div>' +
+           (t.paid ? '<div class="sline"><span class="k">Received now</span><span class="v">\u2212 ' +
+             money(t.paid) + '</span></div>' : '') +
+           recvLines(t) +
            (t.due !== t.grand
              ? '<div class="sline"><span class="k">Balance due</span><span class="v">' +
                money(t.due) + '</span></div>' : '');
@@ -4134,8 +4223,9 @@
     if (num(b.discount)) foot += frow('Discount', '\u2212 ' + money(b.discount));
     if (b.tax_on && t.tax) foot += frow('Sales tax', '+ ' + money(t.tax));
     foot += frow('Total', money(t.grand), 'grand');
-    if (!isQuote && num(b.paid)) {
-      foot += frow('Received', '\u2212 ' + money(b.paid));
+    if (!isQuote && (t.paid || t.ledger)) {
+      if (t.paid)   foot += frow('Received', '\u2212 ' + money(t.paid));
+      if (t.ledger) foot += frow('Received (Ledger)', '\u2212 ' + money(t.ledger));
       foot += frow('Balance receivable', money(t.due));
     }
 
@@ -4204,7 +4294,7 @@
     var isQ = b.doc === 'quotation';
     var walkin = isQ ? String(b.walkin_name || '').trim() : '';
     if (!b.party_id && !walkin) { toast('Pick a party before printing', true); return; }
-    var p = partyById(b.party_id), t = totals(b);
+    var p = partyById(b.party_id), t = billTotals(b);
     var good = b.lines.filter(function (l) {
       return (l.item_id || (isQ && String(l.custom_name || '').trim())) && num(l.qty) > 0;
     });
@@ -4248,6 +4338,8 @@
     if (b.cutting_on && num(b.cutting_amt)) foot += frow('Cutting', '+ ' + money(b.cutting_amt));
     foot += frow('Total', money(t.grand), 'grand');
     if (!b.doc && t.paid)  foot += frow('Paid', '− ' + money(t.paid));
+    if (!b.doc && t.ledger) foot += frow('Received', '− ' + money(t.ledger));
+    if (!b.doc && t.ret)   foot += frow('Sales returns', '− ' + money(t.ret));
     if (!b.doc && t.due)   foot += frow(b.vtype === 'purchase' ? 'Balance payable' : 'Balance receivable', money(t.due));
 
     var co = firmById(b.company_id) || defFirm();
@@ -4622,7 +4714,9 @@
             .order('sidate', { ascending:false }).limit(300),
           sb.from('service_invoice_lines').select('*'),
           sb.from('recurring_service_templates').select('*').is('deleted_at', null).order('next_date'),
-          sb.from('item_specs').select('*').order('line_no')
+          sb.from('item_specs').select('*').order('line_no'),
+          // Daily Ledger se invoice-wise wusooli (view abhi na bani ho to error — neeche sheets se hisaab)
+          sb.from('invoice_receipts').select('doc_kind,doc_id,amount,sheet_date')
         ]).then(function (r) {
           r.slice(0, 4).forEach(function (x) { if (x.error) throw x.error; });
           parties = r[0].data || [];
@@ -4654,6 +4748,9 @@
           transfers.forEach(function (t) { t.lines = (byTr[t.id] || []).sort(function (a, b) { return (a.line_no || 0) - (b.line_no || 0); }); });
           ledgerVouchers = r[6].error ? [] : (r[6].data || []); // party balance ke liye poora/lock-ke-baad set
           sheets  = r[7].error ? [] : (r[7].data || []);        // ledger sheets
+          /* View lock-date ki qaid ke baghair poori history deti hai — is liye
+             wohi behtar. Na mile to load hui sheets (sirf active) se wohi map. */
+          ledgerRcv = (r[25] && !r[25].error) ? rcvFromView(r[25].data) : rcvFromSheets(sheets);
           lockDate = ld; snapshotActive = active; openingBalances = ob;
           allVnos = r[12].error ? bills : (r[12].data || []);   // fail ho to kam se kam active bills se hi kaam chale
 

@@ -2299,17 +2299,27 @@
                   sub:'', delta:-paid });
       });
 
+    /* Daily Ledger mein line ko invoice se jora ho (r[9] credit, r[10] debit) to
+       saath likh do kis invoice ka tha — raqam/balance par koi asar nahi */
+    function alcNote(list) {
+      if (!Array.isArray(list) || !list.length) return '';
+      return list.map(function (x) { return (x && x.no || 'Invoice') + ' ' + money(n(x && x.a)); }).join(', ');
+    }
+    function withNote(sub, list) {
+      var t = alcNote(list); if (!t) return sub;
+      return (sub ? sub + ' \u00B7 ' : '') + 'Against ' + t;
+    }
     led.sheets.forEach(function (s) {
       (s.rows || []).forEach(function (row, i) {
         if (String(row[6] || '') === String(p.id)) {          // credit taraf — paisa aaya
           var a = n(row[2]);
           if (a) ev.push({ kind:'day', date:s.sheet_date, line:i + 1,
-                           label:'Received', sub:stripLeadingName(row[3], p.name), delta:-a });
+                           label:'Received', sub:withNote(stripLeadingName(row[3], p.name), row[9]), delta:-a });
         }
         if (String(row[7] || '') === String(p.id)) {          // debit taraf — paisa gaya
           var b = n(row[0]);
           if (b) ev.push({ kind:'day', date:s.sheet_date, line:i + 1,
-                           label:'Paid', sub:stripLeadingName(row[1], p.name), delta:b });
+                           label:'Paid', sub:withNote(stripLeadingName(row[1], p.name), row[10]), delta:b });
         }
       });
     });
