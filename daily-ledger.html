@@ -200,6 +200,35 @@
   .ptywrap .unlink:hover { background:#D6E0E8; }
   td.pty.lit:focus-within .unlink { display:block; }
 
+  /* party ke saath juri invoices ka chhota button — sirf jab party juri ho */
+  .ptywrap .alc { position:absolute; bottom:0.5mm; right:0.6mm; z-index:3; display:none;
+                  border:1px solid #CFD9E2; border-radius:2mm; background:#F2F6F9; color:#35597E;
+                  font-size:7.5pt; line-height:1; padding:0.6mm 1.1mm; cursor:pointer;
+                  font-family:'IBM Plex Sans',sans-serif; white-space:nowrap; pointer-events:none; }
+  /* khana select na ho to click seedha likhne ke liye textarea ko jaye — nishaan sirf dikhta hai */
+  td.pty:focus-within .alc { pointer-events:auto; }
+  .ptywrap .alc:hover { background:#E2EAF1; }
+  .ptywrap .alc.has { display:block; background:#E8F3EC; border-color:#B9D7C3; color:#2F6B45; font-weight:600; }
+  .ptywrap .alc.bad { display:block; background:#FBE9E9; border-color:#E5B3B3; color:#9B2C2C; font-weight:600; }
+  td.pty.lit:focus-within .alc, td.pty.lit:hover .alc { display:block; }
+  #alcOverlay .dialog { max-width:470px; }
+  .alc-row { display:flex; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid var(--hair); }
+  .alc-row:last-child { border-bottom:none; }
+  .alc-row .info { flex:1; min-width:0; }
+  .alc-row .no { font-weight:600; font-size:13.5px; }
+  .alc-row .meta { font-size:11.5px; color:var(--mute); margin-top:2px; }
+  .alc-row .meta b { color:var(--ink); font-weight:600; }
+  .alc-row .fill { border:none; background:none; color:#35597E; font-size:11px; padding:0; cursor:pointer;
+                   text-decoration:underline; margin-left:4px; }
+  .alc-row input { width:110px; padding:8px 9px; border:1px solid #CBD2D9; border-radius:6px; font-size:14px;
+                   font-family:'IBM Plex Mono',monospace; text-align:right; }
+  .alc-row input.err { border-color:#C24141; background:#FDF1F1; }
+  .alc-row .rowerr { font-size:11px; color:#9B2C2C; margin-top:3px; }
+  .alc-sum { font-size:12.5px; line-height:1.6; }
+  .alc-sum .err { color:#9B2C2C; font-weight:600; }
+  .alc-sum .adv { color:#2F6B45; }
+  .alc-empty { font-size:13px; color:var(--mute); line-height:1.5; }
+
   .ptywrap .pmenu { position:absolute; left:0; right:0; top:100%; z-index:30; display:none;
                     background:#fff; border:1px solid var(--line); border-radius:2mm;
                     box-shadow:0 3mm 7mm rgba(31,41,51,.18); max-height:46mm; overflow-y:auto;
@@ -312,7 +341,7 @@
     td input { background:transparent !important; }
     td.pty textarea { background:transparent !important; overflow:visible; }
     td.pty { background:transparent !important; }
-    .ptywrap .mirror, .ptywrap .unlink, .ptywrap .pmenu { display:none !important; }
+    .ptywrap .mirror, .ptywrap .unlink, .ptywrap .pmenu, .ptywrap .alc { display:none !important; }
     .opening input, .opening select, .pageno input { border-color:transparent; background:transparent; }
     tr.focus-row td { background:transparent !important; }
     td.cash .hit:focus { background:transparent !important; }
@@ -647,6 +676,19 @@
   </div>
 </div>
 
+<div class="overlay" id="alcOverlay">
+  <div class="dialog" role="dialog" aria-modal="true">
+    <header><h3 id="alcTitle">Invoices</h3><p id="alcSub"></p></header>
+    <div class="body" id="alcBody"></div>
+    <footer style="flex-wrap:wrap">
+      <div class="alc-sum" id="alcSum" style="flex:1 1 100%;margin-bottom:8px"></div>
+      <button class="dbtn" id="alcClear" style="margin-right:auto">Saaf karein</button>
+      <button class="dbtn" id="alcCancel">Cancel</button>
+      <button class="dbtn go" id="alcOk">Save</button>
+    </footer>
+  </div>
+</div>
+
 <div class="overlay" id="newOverlay">
   <div class="dialog" role="dialog" aria-modal="true" style="max-width:340px">
     <header><h3>New sheet</h3><p>Pick the date for the sheet.</p></header>
@@ -864,13 +906,23 @@
      jo khaana hum ne chheda hai, wahan apna hi rakho. isi tarah koi bhi kisi ka kaam nahi mitata.
      agar dono ne isi jagah par ALAG ALAG nayi line daali ho (jo pehle kisi ke paas nahi thi),
      to unhe ek hi line na samjho — dono ko alag alag rakho. */
-  function rowsEqual(a, b) { return JSON.stringify(a || null) === JSON.stringify(b || null); }
+  /* Postgres (jsonb) object ki keys ki tarteeb badal deta hai ({k,id,no,a} → {a,k,id,no}) —
+     seedha JSON.stringify se milaan karo to waisi hi line "badli hui" lagti hai aur mitayi
+     hui line wapas aa jati hai. Is liye keys ko tarteeb de kar milate hain. */
+  function canon(v) {
+    if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(v[k]); }).join(',') + '}';
+    }
+    return JSON.stringify(v === undefined ? null : v);
+  }
+  function rowsEqual(a, b) { return canon(a || null) === canon(b || null); }
   function mergeCells(b, l, r) {
     var cellLen = Math.max((b || []).length, l.length, r.length);
     var row = [];
     for (var c = 0; c < cellLen; c++) {
       var bc = b ? b[c] : undefined, lc = l[c], rc = r[c];
-      var localChanged = JSON.stringify(lc) !== JSON.stringify(bc);
+      var localChanged = canon(lc) !== canon(bc);
       row[c] = localChanged ? lc : (rc !== undefined ? rc : lc);
     }
     return row;
@@ -930,6 +982,7 @@
     (s.rows || []).forEach(function (r) {
       var tr = makeRow();
       if (r[8]) tr.setAttribute('data-rid', r[8]);
+      setAlcAttrs(tr, r);
       tr.querySelectorAll('input, textarea').forEach(function (el) {
         el.value = r[+el.getAttribute('data-k')] || '';
         if (el.tagName === 'TEXTAREA') {
@@ -1164,6 +1217,7 @@
              '<div class="mirror" aria-hidden="true"></div>' +
              '<textarea rows="1" maxlength="120" data-k="' + k + '"></textarea>' +
              '<button class="unlink" tabindex="-1" title="Remove the party from this line">\u00D7</button>' +
+             '<button class="alc" tabindex="-1" type="button" title="Is payment ko party ki invoices se jorein">\uD83E\uDDFE Invoice</button>' +
              '<div class="pmenu"></div>' +
            '</div>';
   }
@@ -1266,6 +1320,7 @@
     var ta = pkTa;
     ta.value = p.name + ' ';
     ta.setAttribute('data-pid', p.id);
+    writeAlc(ta.closest('tr'), sideOf(ta.getAttribute('data-k')), []);   // invoices doosri party ki thin
     pkClose();
     fitPara(ta); paint(ta);
     ta.focus();
@@ -1276,10 +1331,261 @@
     var nm = linkedName(ta);
     if (nm) ta.value = ta.value.slice(nm.length).replace(/^\s+/, '');
     ta.removeAttribute('data-pid');
+    writeAlc(ta.closest('tr'), sideOf(ta.getAttribute('data-k')), []);
     fitPara(ta); paint(ta); ta.focus();
     queueSave();
   }
   function queueSave() { ensureBlank(); recalc(); save(); }
+
+  /* ══════ invoice se jorna (optional) ══════
+     Line ki raqam ka jo hissa kisi khaas invoice/bill ka hai, wo line ke
+     andar likha jata hai: r[9] = credit side (party se aaya — Sale/Service
+     invoices), r[10] = debit side (party ko diya — Purchase bills).
+     Har hissa: { k:'sale'|'svc'|'pur', id, no, a }.
+     Party ka balance is se NAHI badalta — paisa pehle hi is line se gina
+     jata hai. Ye sirf batata hai ke kis invoice ka tha, taake Billing mein
+     us ka status (Unpaid / Part paid / Paid) khud badle. Jo hissa kisi
+     invoice par nahi likha, wo party ka advance hai. */
+  var SIDE_C = { k:'3', amtK:'2', pidI:6, alcI:9,  attr:'data-alc-c' };
+  var SIDE_D = { k:'1', amtK:'0', pidI:7, alcI:10, attr:'data-alc-d' };
+  function sideOf(k) { return k === '3' ? SIDE_C : SIDE_D; }
+  function readAlc(tr, side) {
+    try { var v = JSON.parse(tr.getAttribute(side.attr) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (e) { return []; }
+  }
+  function writeAlc(tr, side, list) {
+    list = (list || []).filter(function (a) { return a && a.id && num(a.a) > 0; });
+    if (list.length) tr.setAttribute(side.attr, JSON.stringify(list));
+    else tr.removeAttribute(side.attr);
+  }
+  function setAlcAttrs(tr, r) {
+    [SIDE_C, SIDE_D].forEach(function (s) {
+      var v = r[s.alcI];
+      if (Array.isArray(v) && v.length) tr.setAttribute(s.attr, JSON.stringify(v));
+      else tr.removeAttribute(s.attr);
+    });
+  }
+  function alcText(list) {
+    return list.map(function (a) { return (a.no || 'Invoice') + ' ' + fmt(num(a.a)); }).join(', ') +
+           ' (kul ' + fmt(alcSum(list)) + ')';
+  }
+  function alcSum(list) { return list.reduce(function (t, a) { return t + num(a.a); }, 0); }
+  function alcAmount(tr, side) {
+    var el = tr.querySelector('input[data-k="' + side.amtK + '"]');
+    return el ? num(el.value) : 0;
+  }
+  function paintAlcRow(tr) {
+    tr.querySelectorAll('td.pty textarea').forEach(function (ta) {
+      var btn = wrapOf(ta) && wrapOf(ta).querySelector('.alc'); if (!btn) return;
+      var side = sideOf(ta.getAttribute('data-k'));
+      var list = ta.getAttribute('data-pid') ? readAlc(tr, side) : [];
+      var tot = alcSum(list), over = list.length && tot > alcAmount(tr, side) + 0.001;
+      btn.classList.toggle('has', !!list.length && !over);
+      btn.classList.toggle('bad', !!over);
+      btn.textContent = '🧾' + (list.length ? ' ' + list.length : ' Invoice');
+      btn.title = list.length
+        ? alcText(list) + (over ? ' — line ki raqam se zyada!' : '')
+        : 'Is payment ko party ki invoices se jorein';
+    });
+  }
+  function alcOver(tr) {
+    var bad = null;
+    [SIDE_C, SIDE_D].forEach(function (s) {
+      var list = readAlc(tr, s), tot = alcSum(list), amt = alcAmount(tr, s);
+      if (list.length && tot > amt + 0.001 && !bad) bad = { tot:tot, amt:amt };
+    });
+    return bad;
+  }
+
+  /* baqi sab lines (har din ki) ne kis invoice par kitna likha — yeh line chhor kar */
+  function allocatedElsewhere(skipIso, skipRid, skipI) {
+    var m = {};
+    Object.keys(data.sheets).forEach(function (iso) {
+      ((data.sheets[iso] || {}).rows || []).forEach(function (r) {
+        if (!r) return;
+        [9, 10].forEach(function (i) {
+          if (iso === skipIso && r[8] && r[8] === skipRid && i === skipI) return;
+          var L = r[i]; if (!Array.isArray(L)) return;
+          L.forEach(function (a) {
+            if (!a || !a.id) return;
+            var key = a.k + ':' + a.id; m[key] = (m[key] || 0) + num(a.a);
+          });
+        });
+      });
+    });
+    return m;
+  }
+  /* party ki bills cloud se — credit side par Sale + Service invoices, debit par Purchase bills */
+  function fetchPartyDocs(pid, side) {
+    var q;
+    if (side === SIDE_C) {
+      q = [
+        sb.from('vouchers').select('id,vno,vdate,grand_total,paid').eq('party_id', pid)
+          .eq('vtype', 'sale').is('deleted_at', null),
+        sb.from('service_invoices').select('id,sino,sidate,grand_total,paid,status').eq('party_id', pid)
+          .is('deleted_at', null),
+        sb.from('sales_returns').select('sale_id,grand_total').eq('party_id', pid).is('deleted_at', null)
+      ];
+    } else {
+      q = [sb.from('vouchers').select('id,vno,vdate,grand_total,paid').eq('party_id', pid)
+             .eq('vtype', 'purchase').is('deleted_at', null)];
+    }
+    return Promise.all(q).then(function (res) {
+      res.forEach(function (x) { if (x.error) throw x.error; });
+      var docs = [], ret = {};
+      if (side === SIDE_C) {
+        (res[2].data || []).forEach(function (r) { if (r.sale_id) ret[r.sale_id] = (ret[r.sale_id] || 0) + num(r.grand_total); });
+        (res[0].data || []).forEach(function (v) {
+          docs.push({ k:'sale', id:v.id, no:v.vno || 'Sale', date:v.vdate, total:num(v.grand_total),
+                      done:num(v.paid) + (ret[v.id] || 0) });
+        });
+        (res[1].data || []).forEach(function (s) {
+          if (s.status === 'cancelled' || s.status === 'draft') return;   // in par paisa nahi aata
+          docs.push({ k:'svc', id:s.id, no:s.sino || 'Service', date:s.sidate, total:num(s.grand_total),
+                      done:num(s.paid) });
+        });
+      } else {
+        (res[0].data || []).forEach(function (v) {
+          docs.push({ k:'pur', id:v.id, no:v.vno || 'Purchase', date:v.vdate, total:num(v.grand_total),
+                      done:num(v.paid) });
+        });
+      }
+      docs.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.no < b.no ? -1 : 1); });
+      return docs;
+    });
+  }
+
+  var alcCtx = null;
+  function alcClose() { $('alcOverlay').classList.remove('open'); alcCtx = null; }
+  function openAlc(ta) {
+    var pid = ta.getAttribute('data-pid'); if (!pid) return;
+    var tr = ta.closest('tr'), side = sideOf(ta.getAttribute('data-k'));
+    var p = partyById(pid);
+    harvest();   // baqi lines/din ka taaza hisaab
+    var amt = alcAmount(tr, side);
+    alcCtx = { tr:tr, side:side, pid:pid, amt:amt, docs:null };
+    $('alcTitle').textContent = side === SIDE_C ? 'Kis invoice ki payment hai?' : 'Kis bill ki payment hai?';
+    $('alcSub').textContent = (p ? p.name : '') + ' · Is line ki raqam: ' + rs(amt);
+    $('alcSum').innerHTML = '';
+    $('alcOk').disabled = true;
+    $('alcClear').style.display = readAlc(tr, side).length ? '' : 'none';
+    $('alcOverlay').classList.add('open');
+    if (!amt) {
+      $('alcBody').innerHTML = '<div class="alc-empty">Pehle is line mein raqam likhein, phir invoice chunein.</div>';
+      return;
+    }
+    if (!sb || !online) {
+      $('alcBody').innerHTML = '<div class="alc-empty">Invoices dekhne ke liye internet chahiye. Raqam abhi save ho gayi hai — ' +
+        'online hone par yahan se invoice chun lein.</div>';
+      return;
+    }
+    $('alcBody').innerHTML = '<div class="alc-empty">Invoices aa rahi hain…</div>';
+    var ctx = alcCtx;
+    fetchPartyDocs(pid, side).then(function (docs) {
+      if (alcCtx !== ctx) return;
+      var other = allocatedElsewhere(active, tr.getAttribute('data-rid'), side.alcI);
+      var mine = {};
+      readAlc(tr, side).forEach(function (a) { mine[a.k + ':' + a.id] = num(a.a); });
+      docs.forEach(function (d) {
+        var key = d.k + ':' + d.id;
+        d.left = Math.max(0, d.total - d.done - (other[key] || 0));   // is line ke baghair kitna baqi
+        d.cap = Math.ceil(d.left - 0.0001);                             // ledger poore rupee mein hai
+        d.mine = mine[key] || 0;
+      });
+      ctx.docs = docs.filter(function (d) { return d.cap >= 1 || d.mine > 0; });
+      // jo invoice delete ho chuki magar is line par likhi thi — dikhao taake hataayi ja sake
+      Object.keys(mine).forEach(function (key) {
+        if (ctx.docs.some(function (d) { return d.k + ':' + d.id === key; })) return;
+        var a = readAlc(tr, side).filter(function (x) { return x.k + ':' + x.id === key; })[0];
+        ctx.docs.push({ k:a.k, id:a.id, no:(a.no || '?') + ' (ab maujood nahi)', date:'', total:0, done:0,
+                        left:0, cap:0, mine:num(a.a), gone:true });
+      });
+      drawAlc();
+    }).catch(function (e) {
+      if (alcCtx !== ctx) return;
+      $('alcBody').innerHTML = '<div class="alc-empty">Invoices nahi aa sakin: ' + escHtml(e && e.message || 'error') + '</div>';
+    });
+  }
+  function drawAlc() {
+    var ctx = alcCtx; if (!ctx) return;
+    if (!ctx.docs.length) {
+      $('alcBody').innerHTML = '<div class="alc-empty">Is party ki koi khuli (baqi) ' +
+        (ctx.side === SIDE_C ? 'invoice' : 'bill') + ' nahi. Ye poori raqam advance ke taur par rahegi.</div>';
+      $('alcOk').disabled = true;
+      $('alcSum').innerHTML = '';
+      return;
+    }
+    $('alcBody').innerHTML = ctx.docs.map(function (d, i) {
+      return '<div class="alc-row">' +
+        '<div class="info"><div class="no">' + escHtml(d.no) + (d.date ? ' · ' + escHtml(shortDate(d.date)) : '') + '</div>' +
+          (d.gone ? '<div class="meta">Ye invoice delete ho chuki — raqam 0 kar dein</div>'
+            : '<div class="meta">Total ' + fmt(d.total) + ' · Baqi <b>' + fmt(d.cap) + '</b>' +
+              '<button class="fill" type="button" data-fill="' + i + '">poori</button></div>') +
+          '<div class="rowerr" data-err="' + i + '"></div></div>' +
+        '<input type="text" inputmode="numeric" maxlength="12" data-i="' + i + '" placeholder="0" value="' +
+          (d.mine ? fmt(d.mine) : '') + '">' +
+      '</div>';
+    }).join('');
+    validateAlc();
+  }
+  function alcValues() {
+    var out = [];
+    $('alcBody').querySelectorAll('input[data-i]').forEach(function (el) {
+      out[+el.getAttribute('data-i')] = Math.round(num(el.value));
+    });
+    return out;
+  }
+  function validateAlc() {
+    var ctx = alcCtx; if (!ctx || !ctx.docs) return false;
+    var vals = alcValues(), tot = 0, ok = true;
+    ctx.docs.forEach(function (d, i) {
+      var v = vals[i] || 0, el = $('alcBody').querySelector('input[data-i="' + i + '"]');
+      var msg = '';
+      if (v < 0) msg = 'Raqam manfi nahi ho sakti';
+      else if (v > d.cap) msg = d.gone ? 'Ye invoice ab maujood nahi' : 'Is invoice ka baqi sirf ' + fmt(d.cap) + ' hai';
+      if (msg) ok = false;
+      if (el) el.classList.toggle('err', !!msg);
+      var er = $('alcBody').querySelector('[data-err="' + i + '"]'); if (er) er.textContent = msg;
+      tot += Math.max(0, v);
+    });
+    var html = 'Invoices par: <b>' + rs(tot) + '</b> · Line ki raqam: <b>' + rs(ctx.amt) + '</b><br>';
+    if (tot > ctx.amt) { ok = false; html += '<span class="err">Line ki raqam se ' + rs(tot - ctx.amt) + ' zyada — kam karein</span>'; }
+    else if (tot < ctx.amt) html += '<span class="adv">Baqi ' + rs(ctx.amt - tot) + ' advance (kisi invoice par nahi)</span>';
+    else html += '<span class="adv">Poori raqam invoices par lag gayi</span>';
+    $('alcSum').innerHTML = html;
+    $('alcOk').disabled = !ok;
+    return ok;
+  }
+  $('alcBody').addEventListener('input', function (e) {
+    if (e.target.matches('input[data-i]')) {
+      e.target.value = e.target.value.replace(/[^0-9,]/g, '');
+      validateAlc();
+    }
+  });
+  $('alcBody').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-fill]'); if (!b || !alcCtx) return;
+    var i = +b.getAttribute('data-fill'), d = alcCtx.docs[i];
+    var vals = alcValues(), used = 0;
+    vals.forEach(function (v, j) { if (j !== i) used += Math.max(0, v || 0); });
+    var put = Math.max(0, Math.min(d.cap, alcCtx.amt - used));
+    $('alcBody').querySelector('input[data-i="' + i + '"]').value = put ? fmt(put) : '';
+    validateAlc();
+  });
+  $('alcOk').addEventListener('click', function () {
+    var ctx = alcCtx; if (!ctx || !ctx.docs || !validateAlc()) return;
+    var vals = alcValues();
+    var list = ctx.docs.map(function (d, i) { return { k:d.k, id:d.id, no:d.no.replace(/ \(ab maujood nahi\)$/, ''), a:vals[i] || 0 }; })
+                       .filter(function (a) { return a.a > 0; });
+    if (!ctx.tr.parentNode) { alcClose(); return; }   // line beech mein mit gayi
+    writeAlc(ctx.tr, ctx.side, list);
+    alcClose(); queueSave();
+  });
+  $('alcClear').addEventListener('click', function () {
+    var ctx = alcCtx; if (!ctx) return;
+    if (ctx.tr.parentNode) writeAlc(ctx.tr, ctx.side, []);
+    alcClose(); queueSave();
+  });
+  $('alcCancel').addEventListener('click', alcClose);
 
   rowsEl.addEventListener('focusout', function (e) {
     if (e.target.tagName === 'TEXTAREA' && pkTa === e.target) setTimeout(pkClose, 130);
@@ -1287,6 +1593,13 @@
   rowsEl.addEventListener('mousedown', function (e) {
     var opt = e.target.closest('.pmenu .opt');
     if (opt) { e.preventDefault(); pkChoose(+opt.getAttribute('data-i')); return; }
+    var ab = e.target.closest('.alc');
+    if (ab) {
+      e.preventDefault();
+      var at = wrapOf(ab).querySelector('textarea');
+      if (at) { harvest(); openAlc(at); }
+      return;
+    }
     var ub = e.target.closest('.unlink');
     if (ub) {
       e.preventDefault();
@@ -1336,6 +1649,7 @@
       var dTd = tr.querySelector('td.cash[data-c="5"]');
       if (cTd && cTd.classList.contains('on')) cashIn += c;
       if (dTd && dTd.classList.contains('on')) cashOut += d;
+      paintAlcRow(tr);
     });
     var isDr = $('openSide').value === 'dr';
     var op = num($('openAmt').value) * (isDr ? -1 : 1);
@@ -1382,6 +1696,9 @@
       tr.querySelectorAll('td.cash').forEach(function (td) {
         r[+td.getAttribute('data-c')] = td.classList.contains('on') ? 1 : 0;
       });
+      // invoice ka hissa sirf tab jab us side par party juri ho (9 = credit, 10 = debit)
+      var ac = r[6] ? readAlc(tr, SIDE_C) : [], ad = r[7] ? readAlc(tr, SIDE_D) : [];
+      if (ac.length || ad.length) { r[9] = ac.length ? ac : ''; if (ad.length) r[10] = ad; }
       rows.push(r);
     });
     data.sheets[active] = { opening:$('openAmt').value, side:$('openSide').value,
@@ -1444,6 +1761,7 @@
     (s.rows || []).forEach(function (r) {
       var tr = makeRow();
       if (r[8]) tr.setAttribute('data-rid', r[8]);
+      setAlcAttrs(tr, r);
       tr.querySelectorAll('input, textarea').forEach(function (el) {
         el.value = r[+el.getAttribute('data-k')] || '';
         if (el.tagName === 'TEXTAREA') {
@@ -1593,7 +1911,9 @@
     var pd = tr.querySelector('[data-k="1"]');
     var party = ((pc && pc.value) || (pd && pd.value) || '').trim();
     $('selBar').classList.remove('idle');
-    $('selWho').textContent = 'Line ' + idx + (party ? ' \u2014 ' + party : ' (blank)');
+    var alcs = readAlc(tr, SIDE_C).concat(readAlc(tr, SIDE_D));
+    $('selWho').textContent = 'Line ' + idx + (party ? ' \u2014 ' + party : ' (blank)') +
+                              (alcs.length ? '  \u00b7  \ud83e\uddfe ' + alcText(alcs) : '');
     $('delRowBtn').disabled = false;
   }
 
@@ -1647,6 +1967,10 @@
     var raw = el.value.replace(/,/g, '').trim();
     if (raw !== '') { var v = parseFloat(raw); el.value = isNaN(v) ? '' : fmt(v); }
     recalc(); save();
+    var over = alcOver(el.closest('tr'));
+    if (over) ask('Raqam invoices se kam hai',
+      'Is line par invoices mein ' + rs(over.tot) + ' likha hai, magar line ki raqam ' + rs(over.amt) +
+      ' hai. Raqam barhayein, ya \uD83E\uDDFE button khol kar invoices ki raqam kam karein.', 'Theek hai', true);
   }, true);
 
   $('firmName').addEventListener('input', function () {
